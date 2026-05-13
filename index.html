@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>阿瓦隆任務投票</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: "微軟正黑體", sans-serif; text-align: center; padding: 20px; background-color: #f4f4f9; }
+        button { padding: 12px 24px; margin: 10px; font-size: 16px; cursor: pointer; border: none; border-radius: 5px; font-weight: bold;}
+        input[type="text"] { padding: 10px; font-size: 16px; margin: 5px; }
+        #vote-section, #results-section { display: none; margin-top: 30px; }
+        .approve { color: white; background-color: #28a745; }
+        .reject { color: white; background-color: #dc3545; }
+        .next-btn { background-color: #007bff; color: white; }
+        .status-list { list-style-type: none; padding: 0; max-width: 300px; margin: 0 auto; text-align: left; }
+        .status-list li { padding: 8px; border-bottom: 1px solid #ddd; }
+        .text-approve { color: green; font-weight: bold; }
+        .text-reject { color: red; font-weight: bold; }
+        
+        .info-panel { background-color: #fff3cd; padding: 15px; border-radius: 8px; border: 1px solid #ffeeba; display: inline-block; margin-bottom: 20px; line-height: 1.8;}
+        .setup-box { background-color: #e2e3e5; padding: 15px; border-radius: 8px; margin: 20px auto; max-width: 500px; text-align: left;}
+        
+        select { padding: 8px; font-size: 16px; border-radius: 4px; width: 100%; max-width: 200px; }
+        .checkbox-group { display: flex; flex-wrap: wrap; gap: 15px; margin-top: 10px; background: white; padding: 10px; border-radius: 4px; border: 1px solid #ccc;}
+        .checkbox-group label { cursor: pointer; display: flex; align-items: center; font-size: 16px; }
+        .checkbox-group input { width: 20px; height: 20px; margin-right: 8px; cursor: pointer;}
+        
+        table { width: 95%; margin: 30px auto; border-collapse: collapse; background-color: white; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        th, td { border: 1px solid #ddd; padding: 12px; text-align: center; height: 30px; }
+        th { background-color: #343a40; color: white; }
+        tr { background-color: #f8f9fa; } 
+    </style>
+</head>
+<body>
+
+    <h1>🏰 阿瓦隆任務投票系統</h1>
+
+    <div class="info-panel">
+        <strong>人數：</strong><span id="player-count">0</span> 人 | 
+        <strong>進度：</strong>任務 <span id="quest-num">1</span> (第 <span id="attempt-num">1</span> 次派票)<br>
+        <strong>👑 本局隊長：</strong><span id="display-captain" style="color:#0056b3; font-weight:bold;">尚未設定</span> | 
+        <strong>🛡️ 出任務隊員：</strong><span id="display-team" style="color:#6f42c1; font-weight:bold;">尚未設定</span>
+    </div>
+
+    <div id="join-section">
+        <input type="text" id="playerName" placeholder="請輸入你的玩家名稱">
+        <button onclick="joinGame()" style="background-color: #007bff; color: white;">進入房間</button>
+    </div>
+
+    <div id="vote-section">
+        <h2 id="welcome-msg"></h2>
+        
+        <div class="setup-box">
+            <h3 style="margin-top: 0; text-align: center;">📝 隊長派票區</h3>
+            
+            <div style="margin-bottom: 15px;">
+                <label for="input-captain"><strong>👑 選擇隊長：</strong></label><br>
+                <select id="input-captain">
+                    <option value="">-- 請選擇 --</option>
+                </select>
+            </div>
+            
+            <div style="margin-bottom: 15px;">
+                <label><strong>🛡️ 勾選出任務的隊員：</strong></label>
+                <div id="team-checkboxes" class="checkbox-group">
+                    <!-- 玩家名單動態生成 -->
+                </div>
+            </div>
+            
+            <div style="text-align: center;">
+                <button onclick="setMission()" style="background-color: #17a2b8; color: white; padding: 8px 16px;">同步名單給所有人</button>
+            </div>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <button id="btn-approve" class="approve" onclick="castVote('贊成')">⭕ 贊成 (Approve)</button>
+            <button id="btn-reject" class="reject" onclick="castVote('反對')">❌ 反對 (Reject)</button>
+        </div>
+        
+        <h3 style="margin-top: 30px;">連線玩家狀態：</h3>
+        <ul id="player-list" class="status-list"></ul>
+    </div>
+
+    <div id="results-section">
+        <h2 id="result-title">📢 開票結果！</h2>
+        <h3 id="result-summary"></h3>
+        <ul id="results-list" class="status-list"></ul>
+        <button id="btn-next-round" class="next-btn" onclick="nextRound()">進入下一局</button>
+    </div>
+
+    <div id="history-section">
+        <h3>📜 歷史投票紀錄</h3>
+        <table id="history-table">
+            <thead>
+                <tr id="history-header"></tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+        </table>
+        <p style="font-size: 14px; color: #666; margin-top: 10px;">
+            💡 提示：👑=隊長 / 🛡️=有出任務<br>
+            ⬜ 白色底色=投贊成 / ⬛ 深灰色底色=投反對
+        </p>
+        <button onclick="resetGame()" style="margin-top: 20px; background-color: #6c757d; color: white;">🛑 完全重置遊戲</button>
+    </div>
+
+    <script>
+        // 強制使用 websocket 協議，並允許跨域
+        const socket = io({ 
+            transports: ['websocket', 'polling'],
+            upgrade: true
+        });
+        let myName = "";
+        let lastResultWasApproved = false;
+
+        function joinGame() {
+            const nameInput = document.getElementById('playerName').value;
+            if (!nameInput) return alert("請輸入名字！");
+            myName = nameInput;
+            socket.emit('join', myName); 
+            
+            document.getElementById('join-section').style.display = 'none';
+            document.getElementById('vote-section').style.display = 'block';
+            document.getElementById('welcome-msg').innerText = `你好，${myName}！`;
+        }
+
+        function setMission() {
+            const cap = document.getElementById('input-captain').value;
+            const checkedBoxes = document.querySelectorAll('#team-checkboxes input[type="checkbox"]:checked');
+            
+            if(!cap) return alert("請選擇一位隊長！");
+            if(checkedBoxes.length === 0) return alert("請至少勾選一名出任務的隊員！");
+            
+            const teamArray = Array.from(checkedBoxes).map(cb => cb.value);
+            const teamString = teamArray.join(', ');
+            
+            socket.emit('set_mission', { captain: cap, team: teamString });
+        }
+
+        function castVote(vote) {
+            const currentCap = document.getElementById('display-captain').innerText;
+            if (currentCap === "尚未設定") {
+                return alert("⚠️ 請隊長先在上方設定出任務名單並「同步」，大家才能投票喔！");
+            }
+
+            socket.emit('vote', vote);
+            document.getElementById('btn-approve').style.display = 'none';
+            document.getElementById('btn-reject').style.display = 'none';
+            document.getElementById('welcome-msg').innerText = `已投：${vote}，等待其他人...`;
+        }
+
+        function nextRound() {
+            socket.emit('next_round', lastResultWasApproved);
+        }
+
+        function resetGame() {
+            if(confirm("確定要清除所有紀錄並重新開始嗎？")) {
+                socket.emit('reset');
+            }
+        }
+
+        socket.on('update_game_info', (info) => {
+            document.getElementById('quest-num').innerText = info.quest;
+            document.getElementById('attempt-num').innerText = info.attempt;
+            document.getElementById('player-count').innerText = info.player_count;
+            document.getElementById('display-captain').innerText = info.captain;
+            document.getElementById('display-team').innerText = info.team;
+        });
+
+        socket.on('update_status', (players) => {
+            const list = document.getElementById('player-list');
+            list.innerHTML = "";
+            players.forEach(p => {
+                const status = p.hasVoted ? "✅ 已投票" : "⏳ 思考中...";
+                const li = document.createElement('li');
+                li.innerText = `${p.name}  [ ${status} ]`;
+                list.appendChild(li);
+            });
+
+            const captainSelect = document.getElementById('input-captain');
+            const teamContainer = document.getElementById('team-checkboxes');
+            
+            const currentCaptain = captainSelect.value;
+            const currentChecked = Array.from(teamContainer.querySelectorAll('input:checked')).map(cb => cb.value);
+
+            captainSelect.innerHTML = '<option value="">-- 請選擇 --</option>';
+            teamContainer.innerHTML = '';
+
+            players.forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p.name;
+                opt.innerText = p.name;
+                if (p.name === currentCaptain) opt.selected = true;
+                captainSelect.appendChild(opt);
+
+                const label = document.createElement('label');
+                const isChecked = currentChecked.includes(p.name) ? 'checked' : '';
+                label.innerHTML = `<input type="checkbox" value="${p.name}" ${isChecked}> ${p.name}`;
+                teamContainer.appendChild(label);
+            });
+        });
+
+        socket.on('reveal_votes', (data) => {
+            document.getElementById('results-section').style.display = 'block';
+            const list = document.getElementById('results-list');
+            list.innerHTML = "";
+            
+            lastResultWasApproved = data.is_approved;
+
+            const title = document.getElementById('result-title');
+            if (data.is_approved) {
+                title.innerHTML = "📢 投票通過！任務出發！";
+                title.style.color = "green";
+            } else {
+                title.innerHTML = "📢 投票不通過！準備重新派票";
+                title.style.color = "red";
+            }
+            document.getElementById('result-summary').innerText = data.summary;
+            
+            data.results.forEach(r => {
+                const li = document.createElement('li');
+                const textClass = r.vote === '贊成' ? 'text-approve' : 'text-reject';
+                li.innerHTML = `${r.name} 投了：<span class="${textClass}">${r.vote}</span>`;
+                list.appendChild(li);
+            });
+        });
+
+        socket.on('update_history', (records) => {
+            const headerRow = document.getElementById('history-header');
+            const tbody = document.getElementById('history-body');
+            
+            let allPlayerNames = new Set();
+            records.forEach(record => {
+                Object.keys(record.votes).forEach(name => allPlayerNames.add(name));
+            });
+            const playerArray = Array.from(allPlayerNames);
+
+            headerRow.innerHTML = "<th>局數 (任務-次數)</th><th>結果</th>";
+            playerArray.forEach(name => {
+                headerRow.innerHTML += `<th>${name}</th>`;
+            });
+
+            tbody.innerHTML = "";
+            records.forEach(record => {
+                let tr = document.createElement('tr');
+                
+                tr.innerHTML += `<td>任務 ${record.quest} - 第 ${record.attempt} 次</td>`;
+                
+                const outcomeColor = record.is_approved ? 'green' : 'red';
+                tr.innerHTML += `<td style="color:${outcomeColor}; font-weight:bold;">${record.outcome}</td>`;
+                
+                const teamMembers = record.team.split(',').map(s => s.trim());
+                
+                playerArray.forEach(name => {
+                    let vote = record.votes[name] || "-"; 
+                    let isCaptain = (name === record.captain);
+                    let isOnQuest = teamMembers.includes(name);
+                    
+                    // 1. 設定文字內容與圖示：移除了圈叉，只保留王冠和盾牌
+                    let displayText = "";
+                    if (vote === "-") {
+                        displayText = "-"; // 如果當時該玩家不在場，顯示 -
+                    } else {
+                        if (isOnQuest) displayText += "🛡️ ";
+                        if (isCaptain) displayText += "👑";
+                    }
+                    
+                    // 2. 判斷這格的背景顏色：贊成為白色，反對為深灰色
+                    let bgColorStyle = "";
+                    if (vote === '贊成') {
+                        bgColorStyle = "background-color: #ffffff;"; 
+                    } else if (vote === '反對') {
+                        bgColorStyle = "background-color: #999999;"; // 改為更深的灰色
+                    }
+
+                    tr.innerHTML += `<td style="${bgColorStyle}">${displayText.trim()}</td>`;
+                });
+                
+                tbody.appendChild(tr);
+            });
+        });
+
+        socket.on('game_over', (msg) => {
+            alert(msg);
+            socket.emit('reset');
+        });
+
+        socket.on('clear_results', () => {
+            document.getElementById('results-section').style.display = 'none';
+            document.getElementById('results-list').innerHTML = "";
+            document.getElementById('btn-approve').style.display = 'inline-block';
+            document.getElementById('btn-reject').style.display = 'inline-block';
+            document.getElementById('welcome-msg').innerText = `你好，${myName}！`;
+        });
+    </script>
+</body>
+</html>
